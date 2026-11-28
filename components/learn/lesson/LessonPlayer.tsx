@@ -1,16 +1,18 @@
 "use client";
 
 import { AnimatePresence, m } from "framer-motion";
-import { ArrowLeft, ArrowRight, Flame, Lock, LogIn, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Flame, Footprints, Lock, LogIn, RotateCcw, ShieldCheck, X } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLearn } from "@/components/learn/LearnProvider";
 import { RichText } from "@/components/learn/engine/RichText";
 import { useToasts } from "@/components/providers/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
-import type { LessonOutline, ModuleOutline } from "@/lib/learn/curriculum";
+import { MODULES, type LessonOutline, type ModuleOutline } from "@/lib/learn/curriculum";
 import type { CompleteResult, LessonPart } from "@/lib/learn/progress";
+import { stepsOpen } from "@/lib/learn/roadmap";
 import { learnLevelFor, STREAK_MILESTONES } from "@/lib/learn/rules";
 import type { Lesson, LessonStep } from "@/lib/learn/types";
 import { cn } from "@/lib/utils";
@@ -57,16 +59,23 @@ export function LessonPlayer({
   module,
   next,
   prev,
+  startAt,
 }: {
   lesson: Lesson;
   outline: LessonOutline;
   module: ModuleOutline;
   next: LessonOutline | null;
   prev: LessonOutline | null;
+  /** A step to open at (index; the check and challenge come after the steps), from ?step=. Only honoured when steps are open. */
+  startAt?: number;
 }) {
   const learn = useLearn();
   const { profile } = useAuth();
   const { push } = useToasts();
+  const router = useRouter();
+  const isAdmin = profile?.role === "admin" || !!learn.state?.isAdmin;
+  // Admins, and learners an admin opened this lesson's steps for, can jump to any step.
+  const freeSteps = isAdmin || stepsOpen(learn.state, lesson.id);
   const db = useMemo(() => lessonDb(lesson.tables), [lesson.tables]);
   const stepCount = lesson.steps.length;
   const CHECK = stepCount;
@@ -85,6 +94,10 @@ export function LessonPlayer({
   const [saving, setSaving] = useState<LessonPart | null>(null);
   const top = useRef<HTMLDivElement>(null);
   const loadedFor = useRef<string | null>(null);
+  const freeStepsRef = useRef(freeSteps);
+  useEffect(() => {
+    freeStepsRef.current = freeSteps;
+  }, [freeSteps]);
 
   // Open (or resume) the lesson.
   useEffect(() => {
@@ -109,18 +122,19 @@ export function LessonPlayer({
           setAt(Math.max(0, Math.min(place.step, DONE)));
           setSaved(asSaved(place.state));
         }
+        if (startAt !== undefined && freeStepsRef.current) setAt(Math.max(0, Math.min(startAt, DONE - 1)));
         setStatus("ready");
       } catch (e) {
         if (cancelled) return;
         const msg = e instanceof Error ? e.message : "Couldn't open this lesson.";
         setMessage(msg);
-        setStatus(/unlock|previous lesson/i.test(msg) ? "locked" : "error");
+        setStatus(/unlock|previous lesson|locked/i.test(msg) ? "locked" : "error");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [learn, lesson.id, profile?.id, DONE]);
+  }, [learn, lesson.id, profile?.id, DONE, startAt]);
 
   // Save the place (and unfinished work) whenever it changes.
   useEffect(() => {
@@ -208,6 +222,8 @@ export function LessonPlayer({
     );
   }
 
+  const adminLocked = status === "locked" && /admin/i.test(message);
+
   if (status !== "ready") {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
@@ -219,10 +235,14 @@ export function LessonPlayer({
             {status === "locked" ? "This lesson is still locked" : "Something went wrong"}
           </h1>
           <p className="mt-2 text-ink-600">
-            {status === "locked" ? `Finish “${prev?.title}” first: each lesson builds on the one before.` : message}
+            {adminLocked
+              ? "An admin has locked this lesson for now. Ask them if you think it should be open."
+              : status === "locked"
+                ? `Finish “${prev?.title}” first: each lesson builds on the one before.`
+                : message}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
-            {status === "locked" && prev && (
+            {status === "locked" && !adminLocked && prev && (
               <Button variant="primary" asChild>
                 <Link href={`/learn/${prev.id}`}>Go to {prev.title}</Link>
               </Button>
@@ -254,8 +274,8 @@ export function LessonPlayer({
             <X className="size-5" />
           </Link>
           <ol className="flex flex-1 items-center gap-1" aria-label="Lesson progress">
-            {segments.map((title, i) => (
-              <li key={i} className="flex-1" title={title}>
+            {segments.map((title, i) => {
+              const bar = (
                 <span
                   className={cn(
                     "block h-2.5 rounded-full transition-colors duration-500",
@@ -264,14 +284,32 @@ export function LessonPlayer({
                       : i === at
                         ? "bg-violet-300"
                         : "bg-ink-200/80",
+                    freeSteps && "group-hover:ring-2 group-hover:ring-violet-300",
                   )}
                 />
-                <span className="sr-only">
-                  {title}
-                  {i < at ? " (done)" : i === at ? " (current)" : ""}
-                </span>
-              </li>
-            ))}
+              );
+              const label = `${title}${i < at ? " (done)" : i === at ? " (current)" : ""}`;
+              return (
+                <li key={i} className="flex-1" title={title}>
+                  {freeSteps ? (
+                    <button
+                      type="button"
+                      onClick={() => setAt(i)}
+                      className="group block w-full rounded-full py-2"
+                      aria-label={`Go to ${label}`}
+                      aria-current={i === at ? "step" : undefined}
+                    >
+                      {bar}
+                    </button>
+                  ) : (
+                    <>
+                      {bar}
+                      <span className="sr-only">{label}</span>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ol>
           <span
             className="hidden items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-xs font-black text-orange-700 shadow-clay-sm sm:flex"
@@ -290,6 +328,66 @@ export function LessonPlayer({
       </header>
 
       <main className="mx-auto w-full max-w-4xl px-4 pt-6 sm:px-6">
+        {isAdmin ? (
+          <div className="mb-5 flex flex-wrap items-center gap-2 rounded-2xl bg-violet-50 p-2.5 ring-1 ring-violet-200">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-2.5 py-1 text-[11px] font-black uppercase tracking-wider text-white shadow-clay-sm">
+              <ShieldCheck className="size-3.5" aria-hidden /> Admin
+            </span>
+            <Link
+              href="/admin/learning"
+              onClick={() => void learn.flush()}
+              className="ml-auto px-1 text-xs font-bold text-violet-700 hover:underline sm:order-last"
+            >
+              Admin panel
+            </Link>
+            <label className="sr-only" htmlFor="admin-jump-step">
+              Jump to a step
+            </label>
+            <select
+              id="admin-jump-step"
+              value={at < DONE ? at : ""}
+              onChange={(e) => e.target.value !== "" && setAt(Number(e.target.value))}
+              className="h-9 w-full min-w-0 rounded-xl bg-white px-2.5 text-sm font-semibold text-ink-800 shadow-clay-sm sm:w-auto sm:max-w-[45%]"
+            >
+              {at === DONE && <option value="">Lesson complete</option>}
+              {segments.map((title, i) => (
+                <option key={i} value={i}>
+                  {i < stepCount ? `Step ${i + 1}: ${title}` : title}
+                </option>
+              ))}
+            </select>
+            <label className="sr-only" htmlFor="admin-jump-lesson">
+              Jump to a lesson
+            </label>
+            <select
+              id="admin-jump-lesson"
+              value={lesson.id}
+              onChange={(e) => {
+                void learn.flush();
+                router.push(`/learn/${e.target.value}`);
+              }}
+              className="h-9 w-full min-w-0 rounded-xl bg-white px-2.5 text-sm font-semibold text-ink-800 shadow-clay-sm sm:w-auto sm:max-w-[45%]"
+            >
+              {MODULES.map((mod) => (
+                <optgroup key={mod.id} label={`Module ${mod.number}: ${mod.title}`}>
+                  {mod.lessons.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.title}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+        ) : (
+          freeSteps &&
+          at === 0 && (
+            <p className="mb-4 flex items-center gap-2 rounded-2xl bg-sky-50 p-3 text-sm font-semibold text-sky-900 ring-1 ring-sky-200">
+              <Footprints className="size-4 shrink-0" aria-hidden />
+              An admin opened every step of this lesson for you: tap the progress bar to jump ahead.
+            </p>
+          )
+        )}
         {at === 0 && (
           <div className="mb-5">
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-ink-500">
@@ -424,7 +522,7 @@ export function LessonPlayer({
             </Button>
             <div className="ml-auto">
               {at < CHECK && (
-                <Button variant="primary" size="md" onClick={() => setAt((a) => a + 1)} disabled={!ready}>
+                <Button variant="primary" size="md" onClick={() => setAt((a) => a + 1)} disabled={!ready && !freeSteps}>
                   {at === CHECK - 1 ? "Start the knowledge check" : "Continue"} <ArrowRight aria-hidden />
                 </Button>
               )}
@@ -432,7 +530,7 @@ export function LessonPlayer({
                 <Button
                   variant="primary"
                   onClick={() => setAt(CHALLENGE)}
-                  disabled={!parts.check || saving === "check"}
+                  disabled={(!parts.check && !freeSteps) || saving === "check"}
                 >
                   {saving === "check" ? "Saving…" : "On to the challenge"} <ArrowRight aria-hidden />
                 </Button>
