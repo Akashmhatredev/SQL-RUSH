@@ -4,15 +4,18 @@ import { notFound } from "next/navigation";
 import { UserAchievements } from "@/components/admin/UserAchievements";
 import { UserDangerZone } from "@/components/admin/UserDangerZone";
 import { UserEditForm } from "@/components/admin/UserEditForm";
+import { UserLearning } from "@/components/admin/UserLearning";
 import { PlayerAvatar } from "@/components/common/PlayerAvatar";
 import { Badge } from "@/components/ui/badge";
 import { requireAdmin } from "@/lib/auth";
 import { DIFFICULTY_CONFIG, MODE_CONFIG } from "@/lib/config";
 import { liveDayStreak, timeAgo } from "@/lib/date";
+import { LESSON_CONTENT } from "@/lib/learn/lessons";
+import type { LearnerState } from "@/lib/learn/progress";
 import { levelForXp } from "@/lib/levels";
 import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
-import { getUserDetail, listAchievements, listScores } from "@/services/admin";
+import { getLearnerForAdmin, getUserDetail, listAchievements, listScores } from "@/services/admin";
 
 export const metadata = { title: "User" };
 
@@ -22,12 +25,17 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   if (!UUID.test(id)) notFound();
   const [viewer, supabase] = await Promise.all([requireAdmin(), createClient()]);
-  const [user, achievements, games] = await Promise.all([
+  const [user, achievements, games, learning] = await Promise.all([
     getUserDetail(supabase, id),
     listAchievements(supabase),
     listScores(supabase, { userId: id, page: 1 }),
+    getLearnerForAdmin(supabase, id).then(
+      (state): { state: LearnerState; error: null } => ({ state, error: null }),
+      (e: unknown) => ({ state: null, error: e instanceof Error ? e.message : "Couldn't load learning progress." }),
+    ),
   ]);
   if (!user) notFound();
+  const stepCounts = Object.fromEntries(Object.values(LESSON_CONTENT).map((l) => [l.id, l.steps.length]));
 
   const p = user.profile;
   const name = p.display_name ?? p.username;
@@ -116,6 +124,36 @@ export default async function AdminUserPage({ params }: { params: Promise<{ id: 
           </dl>
         </section>
       </div>
+
+      <section className="mt-8 scroll-mt-24" id="learning" aria-labelledby="learning-title">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="learning-title" className="text-lg font-extrabold text-ink-900">
+              Beginner Mode
+            </h2>
+            <p className="text-sm text-ink-600">
+              Check their lessons, and unlock or lock lessons, modules or steps just for them. Overrides never award XP.
+            </p>
+          </div>
+          <Link href="/admin/learning" className="text-sm font-bold text-violet-700 hover:text-violet-900">
+            All lessons →
+          </Link>
+        </div>
+        {learning.state ? (
+          <UserLearning
+            // Remount when the server copy changes (e.g. after a progress reset).
+            key={`${learning.state.xp}:${Object.keys(learning.state.lessons).length}:${JSON.stringify(learning.state.access ?? {})}`}
+            userId={p.id}
+            name={name}
+            initial={learning.state}
+            stepCounts={stepCounts}
+          />
+        ) : (
+          <p className="clay-inset rounded-3xl p-6 text-sm font-semibold text-ink-600" role="alert">
+            {learning.error}
+          </p>
+        )}
+      </section>
 
       <section className="mt-8" aria-labelledby="badges">
         <div className="mb-3 flex items-end justify-between gap-3">
