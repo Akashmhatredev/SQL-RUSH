@@ -38,6 +38,15 @@ export interface XpEvent {
   at: string;
 }
 
+/** An admin's override for one lesson (Admin → Users → Learning). */
+export interface LessonAccess {
+  /** "unlocked": open whatever came before; "locked": closed, even for review; null: the normal rule. */
+  access: "unlocked" | "locked" | null;
+  /** The learner may move through the lesson's steps in any order. */
+  stepsOpen: boolean;
+  updatedAt?: string;
+}
+
 export interface LearnerState {
   xp: number;
   lessonsCompleted: number;
@@ -55,6 +64,10 @@ export interface LearnerState {
   goalMetToday: boolean;
   lastLessonId: string | null;
   lastCompletedLessonId: string | null;
+  /** Admins can open every lesson and step. Only the server sets this. */
+  isAdmin?: boolean;
+  /** Admin overrides by lesson id. Only the server sets these; guests have none. */
+  access?: Record<string, LessonAccess>;
   lessons: Record<string, LessonProgress>;
   /** Most recent days with any learning, newest first (up to 60). */
   activity: ActivityDay[];
