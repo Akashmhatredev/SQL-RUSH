@@ -1,6 +1,15 @@
 "use client";
 
-import { Award, ClipboardList, FileUp, LayoutDashboard, ListChecks, Users, type LucideIcon } from "lucide-react";
+import {
+  Award,
+  ClipboardList,
+  FileUp,
+  GraduationCap,
+  LayoutDashboard,
+  ListChecks,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -12,6 +21,7 @@ const ITEMS: { href: string; label: string; icon: LucideIcon; exact?: boolean }[
   { href: "/admin/users", label: "Users", icon: Users },
   { href: "/admin/scores", label: "Score history", icon: ClipboardList },
   { href: "/admin/achievements", label: "Achievements", icon: Award },
+  { href: "/admin/learning", label: "Learning", icon: GraduationCap },
 ];
 
 export function AdminNav() {
