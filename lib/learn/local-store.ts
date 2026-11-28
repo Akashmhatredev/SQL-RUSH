@@ -105,6 +105,8 @@ const position = (id: string) => LESSONS.find((l) => l.id === id)?.position ?? 0
 function isUnlocked(data: LocalData, id: string): boolean {
   const p = position(id);
   if (p <= 1) return p === 1;
+  // A completed lesson can always be reviewed (as on the server).
+  if (data.lessons[id]?.status === "completed") return true;
   return data.lessons[LESSONS[p - 2].id]?.status === "completed";
 }
 
