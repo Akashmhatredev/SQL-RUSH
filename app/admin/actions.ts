@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { assertAdmin } from "@/lib/auth";
+import { LESSON_IDS } from "@/lib/learn/curriculum";
+import type { LearnerState } from "@/lib/learn/progress";
 import { achievementInputSchema } from "@/lib/schemas/achievement";
 import { fieldErrors, type FormState } from "@/lib/schemas/errors";
 import { adminUserInputSchema } from "@/lib/schemas/profile";
@@ -16,11 +18,13 @@ import {
   deleteQuestion,
   deleteUser,
   resetUserProgress,
+  setLearnAccess,
   setUserAchievement,
   setUserRole,
   updateQuestion,
   updateUser,
   upsertAchievement,
+  type LessonAccessChange,
 } from "@/services/admin";
 import { ServiceError } from "@/services/errors";
 
@@ -240,6 +244,58 @@ export async function setUserAchievementAction(
   revalidatePath(`/admin/users/${id}`);
   revalidatePath("/admin/achievements");
   return { ok: true, message: unlocked ? "Achievement awarded." : "Achievement revoked." };
+}
+
+// --- Beginner Mode ----------------------------------------------------------
+
+export type LearnAccessResult = FormState & { state?: LearnerState };
+
+/**
+ * Locks, unlocks or resets lessons (one, a module's, or all) for one learner, and/or lets
+ * them play the lessons' steps in any order. Returns the learner's state afterwards.
+ */
+export async function setLearnAccessAction(
+  userId: string,
+  lessonIds: string[],
+  access: LessonAccessChange | null,
+  stepsOpen: boolean | null,
+): Promise<LearnAccessResult> {
+  const parsed = z
+    .object({
+      userId: z.uuid(),
+      lessonIds: z
+        .array(z.string().refine((id) => LESSON_IDS.includes(id), "Unknown lesson"))
+        .min(1)
+        .max(LESSON_IDS.length),
+      access: z.enum(["unlocked", "locked", "default"]).nullable(),
+      stepsOpen: z.boolean().nullable(),
+    })
+    .refine((v) => v.access !== null || v.stepsOpen !== null, "Nothing to change")
+    .safeParse({ userId, lessonIds, access, stepsOpen });
+  if (!parsed.success) return { ok: false, message: "Invalid request." };
+  let state: LearnerState;
+  try {
+    await assertAdmin();
+    const supabase = await createClient();
+    const v = parsed.data;
+    state = await setLearnAccess(supabase, v.userId, [...new Set(v.lessonIds)], v.access, v.stepsOpen);
+  } catch (e) {
+    return { ok: false, message: message(e, "Couldn't change this learner's access.") };
+  }
+  revalidatePath(`/admin/users/${userId}`);
+  revalidatePath("/admin/learning");
+  const what = lessonIds.length === 1 ? "Lesson" : `${lessonIds.length} lessons`;
+  const done =
+    access === "unlocked"
+      ? `${what} unlocked.`
+      : access === "locked"
+        ? `${what} locked.`
+        : access === "default"
+          ? `${what} back to the normal unlock rule.`
+          : stepsOpen
+            ? `Steps opened: they can jump to any step.`
+            : `Steps back in order.`;
+  return { ok: true, message: done, state };
 }
 
 // --- achievements -----------------------------------------------------------

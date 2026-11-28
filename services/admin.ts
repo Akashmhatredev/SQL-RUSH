@@ -1,3 +1,4 @@
+import type { LearnerState } from "@/lib/learn/progress";
 import type { TypedSupabaseClient } from "@/lib/supabase/client";
 import type {
   AchievementRow,
@@ -266,6 +267,70 @@ export async function setUserAchievement(
         )
     : await client.from("user_achievements").delete().eq("user_id", userId).eq("achievement_id", achievementId);
   unwrap(result, "Couldn't update the achievement.");
+}
+
+// --- Beginner Mode ----------------------------------------------------------
+
+/** "default" removes the override, so the normal unlock rule applies again. */
+export type LessonAccessChange = "unlocked" | "locked" | "default";
+
+/** Any learner's Beginner Mode progress and overrides, in the shape the learner's own app sees. */
+export async function getLearnerForAdmin(client: TypedSupabaseClient, userId: string): Promise<LearnerState> {
+  const data = unwrap(
+    await client.rpc("admin_learn_state", { p_user: userId }),
+    "Couldn't load this learner's progress. Are the Beginner Mode migrations applied?",
+  );
+  return data as unknown as LearnerState;
+}
+
+/**
+ * Locks, unlocks or resets lessons for one learner (pass a module's lessons to change the
+ * whole module), and/or opens their steps. A null leaves that setting as it is. Returns the
+ * learner's state afterwards.
+ */
+export async function setLearnAccess(
+  client: TypedSupabaseClient,
+  userId: string,
+  lessonIds: string[],
+  access: LessonAccessChange | null,
+  stepsOpen: boolean | null,
+): Promise<LearnerState> {
+  const data = unwrap(
+    await client.rpc("admin_learn_set_access", {
+      p_user: userId,
+      p_lessons: lessonIds,
+      p_access: access,
+      p_steps_open: stepsOpen,
+    }),
+    "Couldn't change this learner's access.",
+  );
+  return data as unknown as LearnerState;
+}
+
+export interface LearnOverview {
+  learners: number;
+  lessonsCompleted: number;
+  overrides: number;
+  lessons: Record<string, { started: number; completed: number; unlocked: number; locked: number }>;
+  recent: {
+    userId: string;
+    username: string;
+    displayName: string | null;
+    avatarUrl: string | null;
+    xp: number;
+    lessonsCompleted: number;
+    streak: number;
+    lastActiveDay: string | null;
+    updatedAt: string;
+  }[];
+}
+
+export async function getLearnOverview(client: TypedSupabaseClient): Promise<LearnOverview> {
+  const data = unwrap(
+    await client.rpc("admin_learn_overview"),
+    "Couldn't load Beginner Mode stats. Are the Beginner Mode migrations applied?",
+  );
+  return data as unknown as LearnOverview;
 }
 
 // --- score history ----------------------------------------------------------
