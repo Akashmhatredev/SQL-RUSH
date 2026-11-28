@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { MODULES, type ModuleOutline } from "@/lib/learn/curriculum";
 import type { LearnerState } from "@/lib/learn/progress";
-import { lessonStatuses, moduleProgress, type LessonStatus } from "@/lib/learn/roadmap";
+import { accessNote, lessonStatuses, moduleProgress, type LessonStatus } from "@/lib/learn/roadmap";
 import { cn } from "@/lib/utils";
 
 const MODULE_TONES: Record<ModuleOutline["color"], { header: string; bar: string; node: string }> = {
@@ -60,6 +60,7 @@ function LessonNode({
   perfect,
   index,
   tone,
+  note,
 }: {
   id: string;
   title: string;
@@ -68,7 +69,10 @@ function LessonNode({
   perfect: boolean;
   index: number;
   tone: string;
+  /** An admin's override for this learner (not shown to admins themselves, who see everything open). */
+  note: "admin" | "unlocked" | "locked" | null;
 }) {
+  const adminLocked = status === "locked" && note === "locked";
   const offset = WIGGLE[index % WIGGLE.length];
   const node = (
     <span className="relative grid place-items-center">
@@ -128,6 +132,16 @@ function LessonNode({
       {concept.toLowerCase().replace(/[^a-z]/g, "") !== title.toLowerCase().replace(/[^a-z]/g, "") && (
         <span className="mt-0.5 block font-mono text-[11px] font-semibold text-ink-500">{concept}</span>
       )}
+      {(adminLocked || (note === "unlocked" && status !== "locked")) && (
+        <span
+          className={cn(
+            "mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wide shadow-clay-sm",
+            adminLocked ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-800",
+          )}
+        >
+          {adminLocked ? "Locked by an admin" : "Unlocked by an admin"}
+        </span>
+      )}
     </span>
   );
 
@@ -146,8 +160,10 @@ function LessonNode({
         {status === "locked" ? (
           <span
             className="group flex cursor-not-allowed flex-col items-center"
-            aria-label={`${title}: locked. Finish the lesson before it first.`}
-            title="Finish the lesson before this one to unlock it"
+            aria-label={
+              adminLocked ? `${title}: locked by an admin.` : `${title}: locked. Finish the lesson before it first.`
+            }
+            title={adminLocked ? "An admin has locked this lesson" : "Finish the lesson before this one to unlock it"}
           >
             {node}
             {label}
@@ -247,6 +263,7 @@ export function Roadmap({ state }: { state: LearnerState | null }) {
                   perfect={!!state?.lessons[l.id]?.perfect}
                   index={li + mi * 2}
                   tone={tone.node}
+                  note={accessNote(state, l.id)}
                 />
               ))}
             </ol>

@@ -1,7 +1,8 @@
 "use client";
 
-import { BarChart3, Cloud, LogIn } from "lucide-react";
+import { BarChart3, Cloud, LogIn, ShieldCheck } from "lucide-react";
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { useLearn } from "@/components/learn/LearnProvider";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
@@ -13,6 +14,15 @@ import { Roadmap } from "./Roadmap";
 export function LearnHome() {
   const learn = useLearn();
   const { profile, configured } = useAuth();
+  const isAdmin = profile?.role === "admin" || !!learn.state?.isAdmin;
+
+  // Progress is loaded once per visit to the app; reload it when coming back to the roadmap,
+  // so locks and unlocks an admin just made show up.
+  const cached = useRef(learn.state !== null && learn.mode === "server");
+  const { refresh } = learn;
+  useEffect(() => {
+    if (cached.current) void refresh();
+  }, [refresh]);
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 pb-12 pt-8 sm:px-6 sm:pt-12">
@@ -45,6 +55,18 @@ export function LearnHome() {
         </div>
         <div className="space-y-3">
           <LearnerSummary />
+          {isAdmin && (
+            <div className="clay flex items-start gap-3 rounded-3xl p-4">
+              <ShieldCheck className="mt-0.5 size-5 shrink-0 text-violet-600" aria-hidden />
+              <div className="text-sm text-ink-700">
+                <p className="font-bold text-ink-900">Admin access</p>
+                <p>Every lesson and step is open to you. Inside a lesson, jump to any step or lesson.</p>
+                <Link href="/admin/learning" className="mt-1 inline-block font-bold text-violet-700 hover:underline">
+                  Manage learners&apos; access →
+                </Link>
+              </div>
+            </div>
+          )}
           {learn.mode === "local" ? (
             <div className="clay flex items-start gap-3 rounded-3xl p-4">
               <Cloud className="mt-0.5 size-5 shrink-0 text-sky-600" aria-hidden />
