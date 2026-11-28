@@ -371,6 +371,19 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      learn_access: {
+        Row: {
+          user_id: string;
+          lesson_id: string;
+          access: "unlocked" | "locked" | null;
+          steps_open: boolean;
+          updated_by: string | null;
+          updated_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
     };
     Views: { [_ in never]: never };
     Functions: {
@@ -457,6 +470,17 @@ export type Database = {
         Returns: Json;
       };
       learn_set_goal: { Args: { p_goal: number }; Returns: undefined };
+      admin_learn_state: { Args: { p_user: string }; Returns: Json };
+      admin_learn_set_access: {
+        Args: {
+          p_user: string;
+          p_lessons: string[];
+          p_access?: "unlocked" | "locked" | "default" | null;
+          p_steps_open?: boolean | null;
+        };
+        Returns: Json;
+      };
+      admin_learn_overview: { Args: Record<PropertyKey, never>; Returns: Json };
     };
     Enums: {
       difficulty: Difficulty;
@@ -485,3 +509,4 @@ export type AchievementMetric = Enums<"achievement_metric">;
 export type UserRoleEnum = Enums<"user_role">;
 export type LearnerRow = Tables<"learners">;
 export type LearnProgressRow = Tables<"learn_progress">;
+export type LearnAccessRow = Tables<"learn_access">;

@@ -1288,6 +1288,229 @@ async function testLearning(admin: string) {
   check("admin_reset_progress clears learning progress and badges", leftovers === 0, leftovers);
 }
 
+async function testLearnAccess(admin: string) {
+  console.log("\n▸ beginner mode: admin access, lesson locks and unlocks");
+
+  const u = await createUser("access.one@example.com", { name: "Access One" }, "google");
+  const other = await createUser("access.two@example.com", { name: "Access Two" }, "google");
+  const open = (user: string, lesson: string) =>
+    as(user, () => rpc<Row>("learn_open_lesson", { p_lesson: lesson, p_tz: "UTC" }));
+  const finish = async (user: string, lesson: string) => {
+    await open(user, lesson);
+    for (const part of ["check", "challenge", "lesson"]) {
+      await as(user, () => rpc("learn_complete", { p_lesson: lesson, p_part: part, p_tz: "UTC" }));
+    }
+  };
+  const setAccess = (lessons: string[], access: string | null, stepsOpen: boolean | null = null, user = u) =>
+    as(admin, () =>
+      rpc<Row>("admin_learn_set_access", {
+        p_user: user,
+        p_lessons: lessons,
+        p_access: access,
+        p_steps_open: stepsOpen,
+      }),
+    );
+  const accessRows = async (user = u) =>
+    (await one<{ n: number }>("select count(*)::int as n from public.learn_access where user_id = $1", [user])).n;
+
+  // Only admins can use the admin API
+  const playerSet = await as(u, () =>
+    fails(
+      () => rpc("admin_learn_set_access", { p_user: u, p_lessons: ["where"], p_access: "unlocked" }),
+      /Admins only/,
+    ),
+  );
+  const playerState = await as(u, () => fails(() => rpc("admin_learn_state", { p_user: other }), /Admins only/));
+  const playerOverview = await as(u, () => fails(() => rpc("admin_learn_overview"), /Admins only/));
+  check(
+    "players cannot call the admin learning functions",
+    playerSet !== null && playerState !== null && playerOverview !== null,
+  );
+  const anonSet = await fails(() =>
+    as(null, () => rpc("admin_learn_set_access", { p_user: u, p_lessons: ["where"], p_access: "unlocked" })),
+  );
+  check("anon cannot call the admin learning functions", anonSet !== null);
+  const forged = await fails(() =>
+    as(u, () =>
+      rows("insert into public.learn_access (user_id, lesson_id, access) values ($1, 'where', 'unlocked')", [u]),
+    ),
+  );
+  check("learners cannot unlock lessons by writing learn_access", forged !== null);
+
+  // Input validation
+  const unknownLesson = await as(admin, () =>
+    fails(
+      () => rpc("admin_learn_set_access", { p_user: u, p_lessons: ["nope"], p_access: "unlocked" }),
+      /Unknown lesson/,
+    ),
+  );
+  const unknownUser = await as(admin, () =>
+    fails(
+      () =>
+        rpc("admin_learn_set_access", {
+          p_user: "00000000-0000-0000-0000-000000000000",
+          p_lessons: ["where"],
+          p_access: "unlocked",
+        }),
+      /User not found/,
+    ),
+  );
+  const badAccess = await as(admin, () =>
+    fails(() => rpc("admin_learn_set_access", { p_user: u, p_lessons: ["where"], p_access: "open" }), /Access must/),
+  );
+  const noLessons = await as(admin, () =>
+    fails(() => rpc("admin_learn_set_access", { p_user: u, p_lessons: [], p_access: "unlocked" }), /at least one/),
+  );
+  const nothing = await as(admin, () =>
+    fails(() => rpc("admin_learn_set_access", { p_user: u, p_lessons: ["where"] }), /Nothing to change/),
+  );
+  check(
+    "admin_learn_set_access rejects unknown lessons and users, bad values and empty changes",
+    [unknownLesson, unknownUser, badAccess, noLessons, nothing].every((e) => e !== null),
+    { unknownLesson, unknownUser, badAccess, noLessons, nothing },
+  );
+
+  // Unlocking a lesson out of order
+  const before = await as(u, () => fails(() => open(u, "where"), /previous lesson/));
+  check("a lesson far ahead starts locked", before !== null);
+  const afterUnlock = await setAccess(["where"], "unlocked");
+  check(
+    "admin_learn_set_access returns the learner's state with the override",
+    (afterUnlock.access as Record<string, Row>).where?.access === "unlocked" && afterUnlock.isAdmin === false,
+    afterUnlock.access,
+  );
+  const who = await one<Row>("select updated_by from public.learn_access where user_id = $1 and lesson_id = 'where'", [
+    u,
+  ]);
+  check("the admin who changed it is recorded", who.updated_by === admin, who);
+  await finish(u, "where");
+  const afterWhere = await as(u, () => rpc<Row>("learn_get_state", { p_tz: "UTC" }));
+  check(
+    "an unlocked lesson can be played and pays XP as usual",
+    (afterWhere.lessons as Record<string, Row>).where?.status === "completed" &&
+      afterWhere.xp === LEARN_XP.check + LEARN_XP.challenge + LEARN_XP.lesson + LEARN_XP.daily_goal,
+    afterWhere,
+  );
+  check(
+    "learners see their own overrides in learn_get_state",
+    (afterWhere.access as Record<string, Row>).where?.access === "unlocked",
+  );
+  const nextAfterUnlocked = await open(u, "order-by");
+  check("finishing an unlocked lesson opens the one after it", nextAfterUnlocked.status === "started");
+  const skipped = await as(u, () => fails(() => open(u, "select"), /previous lesson/));
+  check("lessons that were skipped stay locked", skipped !== null);
+
+  // A completed lesson stays open for review once the override is removed
+  await setAccess(["where"], "default");
+  const review = await open(u, "where");
+  check("a completed lesson can still be reviewed after its unlock is removed", review.status === "completed");
+  check("a reset with nothing left overridden deletes the row", (await accessRows()) === 0);
+
+  // Locking
+  await setAccess(["what-is-data", "where"], "locked");
+  const lockedNew = await as(u, () => fails(() => open(u, "what-is-data"), /admin has locked/));
+  const lockedDone = await as(u, () => fails(() => open(u, "where"), /admin has locked/));
+  check("a locked lesson can't be opened, even one already completed", lockedNew !== null && lockedDone !== null, {
+    lockedNew,
+    lockedDone,
+  });
+  const lockedComplete = await as(u, () =>
+    fails(() => rpc("learn_complete", { p_lesson: "where", p_part: "lesson", p_tz: "UTC" }), /admin has locked/),
+  );
+  check("no XP can be recorded in a locked lesson", lockedComplete !== null);
+
+  // Whole modules
+  const sqlBeginner = MODULES.find((m) => m.id === "sql-beginner")!.lessons.map((l) => l.id);
+  await setAccess(sqlBeginner, "unlocked");
+  const moduleOpen: boolean[] = [];
+  for (const id of sqlBeginner)
+    moduleOpen.push(
+      await open(u, id).then(
+        () => true,
+        () => false,
+      ),
+    );
+  check("unlocking a module opens all of its lessons", moduleOpen.every(Boolean), moduleOpen);
+  await setAccess(sqlBeginner, "locked");
+  const moduleLocked: boolean[] = [];
+  for (const id of sqlBeginner)
+    moduleLocked.push(
+      await open(u, id).then(
+        () => false,
+        () => true,
+      ),
+    );
+  check("locking a module closes all of its lessons", moduleLocked.every(Boolean), moduleLocked);
+
+  // Steps in any order, set independently of access
+  const steps = await setAccess(["select"], null, true);
+  const selectAccess = (steps.access as Record<string, Row>).select;
+  check(
+    "steps can be opened without changing the lesson's lock",
+    selectAccess?.stepsOpen === true && selectAccess?.access === "locked",
+    selectAccess,
+  );
+  await setAccess(["select"], "default");
+  const stepsOnly = await one<Row>(
+    "select access, steps_open from public.learn_access where user_id = $1 and lesson_id = 'select'",
+    [u],
+  );
+  check("resetting access keeps open steps", stepsOnly.access === null && stepsOnly.steps_open === true, stepsOnly);
+  await setAccess(["select"], null, false);
+  const gone = await rows("select 1 from public.learn_access where user_id = $1 and lesson_id = 'select'", [u]);
+  check("closing the steps of a lesson with no lock deletes its row", gone.length === 0);
+
+  // Admin view of a learner
+  const adminView = await as(admin, () => rpc<Row>("admin_learn_state", { p_user: u }));
+  const ownView = await as(u, () => rpc<Row>("learn_get_state", { p_tz: null }));
+  check(
+    "admin_learn_state shows the same progress the learner sees",
+    adminView.xp === ownView.xp &&
+      JSON.stringify(Object.keys(adminView.lessons as object).sort()) ===
+        JSON.stringify(Object.keys(ownView.lessons as object).sort()) &&
+      JSON.stringify(adminView.access) === JSON.stringify(ownView.access),
+    { adminView: adminView.access, ownView: ownView.access },
+  );
+  const overview = await as(admin, () =>
+    rpc<{ learners: number; overrides: number; lessons: Record<string, Row>; recent: Row[] }>("admin_learn_overview"),
+  );
+  check(
+    "admin_learn_overview counts learners, completions and overrides",
+    overview.learners >= 1 &&
+      Number(overview.lessons.where?.completed) >= 1 &&
+      Number(overview.lessons.where?.locked) >= 1 &&
+      overview.overrides === (await accessRows()) &&
+      overview.recent.some((r) => r.userId === u),
+    overview,
+  );
+
+  // RLS on overrides
+  const theirs = await as(other, () => rows("select * from public.learn_access where user_id = $1", [u]));
+  const mine = await as(u, () => rows("select * from public.learn_access"));
+  const adminReads = await as(admin, () => rows("select * from public.learn_access where user_id = $1", [u]));
+  check(
+    "learners read only their own overrides; admins read everyone's",
+    theirs.length === 0 && mine.length > 0 && adminReads.length === mine.length,
+    { theirs: theirs.length, mine: mine.length, admin: adminReads.length },
+  );
+
+  // Admins open every lesson
+  const adminState = await as(admin, () => rpc<Row>("learn_get_state", { p_tz: "UTC" }));
+  const adminOpens = await as(admin, () =>
+    rpc<Row>("learn_open_lesson", { p_lesson: "window-functions", p_tz: "UTC" }),
+  );
+  check(
+    "admins can open any lesson, and learn_get_state says they are an admin",
+    adminState.isAdmin === true && adminOpens.status === "started",
+    { adminState: adminState.isAdmin, adminOpens },
+  );
+  await setAccess(["window-functions"], "locked", null, admin);
+  const adminLockedSelf = await as(admin, () =>
+    rpc<Row>("learn_open_lesson", { p_lesson: "window-functions", p_tz: "UTC" }),
+  );
+  check("a lock doesn't stop an admin", adminLockedSelf.status === "started");
+}
+
 async function main() {
   console.log("Setting up PGlite with a Supabase shim…");
   await bootstrap();
@@ -1305,6 +1528,7 @@ async function main() {
   await testAdmin(users);
   await testUserManagement(users);
   await testLearning(users.a);
+  await testLearnAccess(users.a);
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {

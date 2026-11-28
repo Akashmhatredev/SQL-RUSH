@@ -59,6 +59,7 @@ A competitive SQL learning game. Players answer questions against the clock acro
 - View users and change roles. Open a user to edit their username, display name, avatar, role and XP, award or revoke achievements, see their recent games, reset their progress or delete the account.
 - Score history with filters.
 - Manage achievements.
+- Learning (Beginner Mode): every lesson with learner counts and links straight to any lesson or step. On a user's page, see their lessons, and lock or unlock lessons, whole modules or the whole course for them, or let them jump to any step of a lesson. Admins can open every lesson and step themselves.
 
 **UI**
 
@@ -133,7 +134,7 @@ These are the only variables the app needs. Until they're set, pages show a "Con
 
 ### 2. Database
 
-Apply the seven migrations in `supabase/migrations`, in order:
+Apply the eight migrations in `supabase/migrations`, in order:
 
 - `20260925000000_init.sql`: schema, RLS, game engine, leaderboards, admin functions and default achievements.
 - `20260925000001_question_bank.sql`: the 400 seed questions.
@@ -142,6 +143,7 @@ Apply the seven migrations in `supabase/migrations`, in order:
 - `20261007000000_query_timers.sql`: longer timers for query questions (see [Game rules](#game-rules)). Safe to re-run.
 - `20261127000000_learn_metrics.sql`: new achievement metrics for Beginner Mode. Kept separate because Postgres can't use a new enum value in the transaction that adds it.
 - `20261127000001_beginner_mode.sql`: Beginner Mode: lesson catalog, learning progress, XP ledger, streaks, learning badges and the `learn_*` functions (see [Beginner Mode](#beginner-mode)). Safe to re-run.
+- `20261128000000_learn_admin_access.sql`: admin access to Beginner Mode: admins open every lesson and step, and per-learner lesson locks and unlocks (see [Beginner Mode](#beginner-mode)). Safe to re-run.
 
 You can apply them in either of two ways:
 
@@ -206,7 +208,7 @@ app/
                        /learn (Beginner Mode roadmap), /learn/progress (learning dashboard)
   (lesson)/learn/[lessonId]   A Beginner Mode lesson, full screen
   play/                The game (protected)
-  admin/               Overview, questions (list/new/[id]/upload), users (list/[id]), scores, achievements + actions.ts
+  admin/               Overview, questions (list/new/[id]/upload), users (list/[id]), scores, achievements, learning + actions.ts
   auth/callback        OAuth code exchange          auth/signout   POST sign-out
 components/
   ui/                  shadcn/ui primitives (button, dialog, tabs, table, select…) themed for the game
@@ -253,7 +255,7 @@ scripts/               test-db.ts, test-learn.ts, validate-questions.ts, generat
 | `npm run generate:template`       | Regenerates the Excel upload template and checks it reads back as valid questions                    |
 | `npm run format`                  | Prettier                                                                                             |
 
-`npm run test:db` makes about 230 checks (the exact count depends on which questions the random runs draw), covering:
+`npm run test:db` makes about 250 checks (the exact count depends on which questions the random runs draw), covering:
 
 - SQL/TypeScript parity for answer checking and scoring;
 - profile creation on sign-up;
@@ -263,7 +265,7 @@ scripts/               test-db.ts, test-learn.ts, validate-questions.ts, generat
 - the one-attempt daily rule;
 - leaderboards and the admin functions;
 - bootstrap admins and user management (edit, reset, delete, award badges);
-- Beginner Mode: catalog parity with `lib/learn/curriculum.ts`, unlock order, XP once per activity, module and daily-goal bonuses, streaks in the learner's time zone, learning badges and RLS.
+- Beginner Mode: catalog parity with `lib/learn/curriculum.ts`, unlock order, XP once per activity, module and daily-goal bonuses, streaks in the learner's time zone, learning badges, RLS, and admin locks and unlocks.
 
 After changing the schema, regenerate the TypeScript types:
 
@@ -373,6 +375,16 @@ All questions are written against the practice schema in `data/schema.ts`, which
 - All writes go through `SECURITY DEFINER` functions (`learn_open_lesson`, `learn_save_progress`, `learn_complete`, `learn_set_goal`, `learn_get_state`). Learners can read only their own rows, and RLS is on every table.
 
 **Resume.** The current step and unfinished work, such as answers and the SQL draft, are saved as the learner goes: to Supabase, debounced, and to `localStorage` straight away, so a refresh or another device resumes in the same place. Guests can learn without an account, with progress kept in the browser, and it is moved into their account the first time they sign in.
+
+**Admin access.** (`20261128000000_learn_admin_access.sql`)
+
+- Admins can open every lesson, and inside a lesson jump to any step, the knowledge check or the challenge, or to another lesson, from an admin bar at the top. **Admin → Learning** lists every lesson with links to each of its steps (`/learn/<lesson>?step=3`, `?step=check`, `?step=challenge`).
+- On **Admin → Users → a user → Beginner Mode**, an admin sees the learner's level, XP, streak and every lesson's status (with the step they're on), and can set each lesson, each module or the whole course to:
+  - **Normal**: opens once the lesson before it is complete;
+  - **Unlocked**: open now, whatever came before;
+  - **Locked**: closed, even for review.
+- **Any step** lets that learner jump between a lesson's steps in any order.
+- Overrides live in `learn_access` (learners can read their own; only `admin_learn_set_access` writes) and are shown on the learner's roadmap. They never award XP: the check, the challenge and the lesson still have to be completed. A completed lesson can always be reviewed unless an admin locked it.
 
 **Adding or changing a lesson.**
 

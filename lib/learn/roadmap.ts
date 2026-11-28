@@ -6,21 +6,39 @@ import type { LearnerState } from "./progress";
  *   completed: finished at least once
  *   current:   unlocked and started, not finished yet
  *   available: unlocked, not started
- *   locked:    the lesson before it isn't finished
+ *   locked:    the lesson before it isn't finished, or an admin locked it
  */
 export type LessonStatus = "completed" | "current" | "available" | "locked";
 
+/**
+ * The unlock rule, mirroring private.learn_unlocked() in
+ * supabase/migrations/20261128000000_learn_admin_access.sql. A lesson is open when the
+ * learner is an admin, an admin unlocked it, it's already completed, or the lesson before
+ * it is completed. An admin's lock beats everything except the learner being an admin.
+ */
 export function lessonStatuses(state: LearnerState | null): Record<string, LessonStatus> {
   const out: Record<string, LessonStatus> = {};
   let prevDone = true;
   for (const l of LESSONS) {
     const p = state?.lessons[l.id];
-    if (p?.status === "completed") out[l.id] = "completed";
-    else if (prevDone) out[l.id] = p ? "current" : "available";
-    else out[l.id] = "locked";
-    prevDone = p?.status === "completed";
+    const done = p?.status === "completed";
+    const override = state?.access?.[l.id]?.access ?? null;
+    const open = !!state?.isAdmin || (override !== "locked" && (override === "unlocked" || done || prevDone));
+    out[l.id] = !open ? "locked" : done ? "completed" : p ? "current" : "available";
+    prevDone = done;
   }
   return out;
+}
+
+/** Why a lesson is open or closed beyond the normal rule, for labels: the viewer is an admin, or an override. */
+export function accessNote(state: LearnerState | null, lessonId: string): "admin" | "unlocked" | "locked" | null {
+  if (state?.isAdmin) return "admin";
+  return state?.access?.[lessonId]?.access ?? null;
+}
+
+/** May the learner move through this lesson's steps in any order? Admins always can. */
+export function stepsOpen(state: LearnerState | null, lessonId: string): boolean {
+  return !!state?.isAdmin || !!state?.access?.[lessonId]?.stepsOpen;
 }
 
 export interface ContinueTarget {
