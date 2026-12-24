@@ -29,14 +29,14 @@ export async function requireViewer(returnTo: string): Promise<Viewer & { profil
   const viewer = await getViewer();
   if (!viewer) redirect(`/login?next=${encodeURIComponent(returnTo)}`);
   // Signed in but no profile row: sending them to /login would loop, since the
-  // middleware bounces signed-in users straight back here.
+  // proxy bounces signed-in users straight back here.
   if (!viewer.profile) {
     throw new Error("Signed in, but no profile exists for this account. Check the on_auth_user_created trigger.");
   }
   return viewer as Viewer & { profile: Profile };
 }
 
-/** For admin pages and actions. The middleware checks too; RLS is the final guard. */
+/** For admin pages and actions. The proxy checks too; RLS is the final guard. */
 export async function requireAdmin(): Promise<Viewer & { profile: Profile }> {
   const viewer = await requireViewer("/admin");
   if (viewer.profile.role !== "admin") redirect("/dashboard?denied=admin");

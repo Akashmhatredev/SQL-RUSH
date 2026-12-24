@@ -9,12 +9,10 @@
  * with the same parser the admin upload uses, and every example must come out
  * as a valid question identical to the one written.
  */
-import type { Blob } from "node:buffer";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type Stream from "node:stream";
 import readExcelFile from "read-excel-file/node";
-import writeXlsxFile, { type Feature, type Row, type SheetData } from "write-excel-file/node";
+import writeXlsxFile, { type Feature, type FileContent, type Row, type SheetData } from "write-excel-file/node";
 import {
   getOrderOfSiblings,
   insertElementMarkupAccordingToOrderOfSiblings,
@@ -38,8 +36,7 @@ const OUT = path.join(process.cwd(), "public", TEMPLATE_PATH);
 const LAST_ROW = 1000;
 const REQUIRED = new Set(["difficulty", "type", "topic", "question", "explanation"]);
 
-/** write-excel-file/node's FileContent, which it doesn't export. */
-type XlsxFeature = Feature<Stream | Buffer | Blob>;
+type XlsxFeature = Feature<string | FileContent>;
 
 const columnLetter = (index: number) => {
   let n = index + 1;

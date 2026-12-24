@@ -2,7 +2,7 @@
 
 A competitive SQL learning game. Players answer questions against the clock across four difficulty levels (Easy, Medium, Hard, Expert) and five challenge types. They build combos, earn XP, unlock achievements, keep a daily streak and climb live leaderboards.
 
-**Stack:** Next.js 15 (App Router) · TypeScript · Tailwind CSS 4 · shadcn/ui · Framer Motion · Supabase (Auth, Postgres, Realtime, RLS) · Vercel
+**Stack:** Next.js 16 (App Router) · TypeScript · Tailwind CSS 4 · shadcn/ui · Framer Motion · Supabase (Auth, Postgres, Realtime, RLS) · Vercel
 
 ## Contents
 
@@ -24,7 +24,7 @@ A competitive SQL learning game. Players answer questions against the clock acro
 - Sign in with Google or an email magic link (Supabase Auth, PKCE, cookie sessions via `@supabase/ssr`).
 - A profile is created automatically on sign-up.
 - Sign out.
-- The middleware protects `/dashboard`, `/play` and `/admin`.
+- The proxy (`proxy.ts`) protects `/dashboard`, `/play` and `/admin`.
 
 **Game**
 
@@ -110,14 +110,14 @@ end_game(session)            ───▶ quit early (still recorded if anything
 - Supabase's default grants to `anon` and `authenticated` are revoked, then only the privileges in the table above are granted back.
 - Players can never set their own XP, stats or role.
 - Internal functions live in a `private` schema that the API doesn't expose.
-- Admin routes are protected three times: by the middleware (role lookup), the `/admin` layout (`requireAdmin()`) and every Server Action (`assertAdmin()`). RLS is the final guard.
+- Admin routes are protected three times: by the proxy (role lookup), the `/admin` layout (`requireAdmin()`) and every Server Action (`assertAdmin()`). RLS is the final guard.
 - Post-login redirects only accept same-site paths (`lib/redirect.ts`).
 
 > The spec asked that "users can only modify their own profile and scores". Here players can't write score rows directly at all. The server writes them from validated answers, and only ever for the caller's own session. That is stricter than the spec, and it's what makes the leaderboards trustworthy.
 
 ## Setup
 
-**Requirements:** Node 20.9+ (`.nvmrc` pins 24) and a Supabase project.
+**Requirements:** Node 26 (pinned in `.nvmrc` and `engines`) and a Supabase project.
 
 ### 1. Environment variables
 
@@ -224,7 +224,7 @@ hooks/                 useGameSession (server-driven game loop), useLeaderboard 
                        useSettings, useCountdown, useHotkeys, useSound, useCountUp
 services/              Typed data access over supabase-js: game, leaderboard, profile, admin, learn
 lib/
-  supabase/            Browser, server and middleware clients (+ env)
+  supabase/            Browser, server and proxy clients (+ env)
   learn/               Beginner Mode: sql/ (the in-browser SQL engine), steps.ts, curriculum.ts, rules.ts,
                        types.ts (lesson format), datasets.ts, lessons/ (one file per module), local-store.ts
   schemas/             zod schemas for questions, achievements, profiles
@@ -232,7 +232,7 @@ lib/
   auth.ts              getViewer / requireViewer / requireAdmin
   validation.ts scoring.ts levels.ts config.ts date.ts achievements.ts …
 types/                 database.ts (Supabase types), game.ts, question.ts
-middleware.ts          Session refresh + route protection
+proxy.ts               Session refresh + route protection
 supabase/
   migrations/          Schema, RLS, game engine, question bank
   reset.sql            Opt-in removal of an older schema
