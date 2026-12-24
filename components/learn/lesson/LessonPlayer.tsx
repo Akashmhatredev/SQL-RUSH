@@ -104,11 +104,13 @@ export function LessonPlayer({
     const owner = `${learn.mode}:${profile?.id ?? "guest"}:${lesson.id}`;
     if (loadedFor.current === owner) return;
     loadedFor.current = owner;
-    let cancelled = false;
+    // Drop the result only if another learner or lesson has taken over. Cancelling in a cleanup
+    // would also fire on Strict Mode's second run, which the guard above then skips.
+    const stale = () => loadedFor.current !== owner;
     (async () => {
       try {
         const p = await learn.openLesson(lesson.id);
-        if (cancelled) return;
+        if (stale()) return;
         const local = learn.localPlace(lesson.id);
         const useLocal = local && new Date(local.at).getTime() > new Date(p.updatedAt).getTime() + 1000;
         const place = useLocal ? { step: local.step, state: local.state } : { step: p.step, state: p.state };
@@ -125,15 +127,12 @@ export function LessonPlayer({
         if (startAt !== undefined && freeStepsRef.current) setAt(Math.max(0, Math.min(startAt, DONE - 1)));
         setStatus("ready");
       } catch (e) {
-        if (cancelled) return;
+        if (stale()) return;
         const msg = e instanceof Error ? e.message : "Couldn't open this lesson.";
         setMessage(msg);
         setStatus(/unlock|previous lesson|locked/i.test(msg) ? "locked" : "error");
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [learn, lesson.id, profile?.id, DONE, startAt]);
 
   // Save the place (and unfinished work) whenever it changes.
