@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured) return <ConfigNotice className="mt-24" />;
-  // The middleware already blocks non-admins; this guards direct renders too.
+  // The proxy already blocks non-admins; this guards direct renders too.
   await requireAdmin();
   return (
     <>
